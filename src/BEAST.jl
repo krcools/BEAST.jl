@@ -207,6 +207,7 @@ include("utils/rank1map.jl")
 include("utils/lagpolys.jl")
 include("utils/butchertableau.jl")
 include("utils/variational.jl")
+include("utils/contenthash.jl")
 
 include("bases/global/globaldofs.jl")
 include("bases/dofs/lagdofs.jl")

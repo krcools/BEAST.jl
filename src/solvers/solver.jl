@@ -218,6 +218,28 @@ function assemble(bilform::BilForm, test_space_dict, trial_space_dict;
     return assemble(bilform, X, Y; materialize)
 end
 
+const _ARCHIVE_MISS = gensym(:archive_miss)
+
+# Look up `key` in `archive`, first by identity (the cheap check), then by content.
+# A hit on content is also stored under `key` so the next lookup of the same
+# objects takes the fast path.
+function _archive_get!(archive, key)
+    z = get(archive, key, _ARCHIVE_MISS)
+    z === _ARCHIVE_MISS || return z
+    ck = ContentKey(key)
+    ck === nothing && return _ARCHIVE_MISS
+    z = get(archive, ck, _ARCHIVE_MISS)
+    z === _ARCHIVE_MISS || (archive[key] = z)
+    return z
+end
+
+function _archive_set!(archive, key, z)
+    archive[key] = z
+    ck = ContentKey(key)
+    ck === nothing || (archive[ck] = z)
+    return z
+end
+
 lift(a,I,J,U,V) = LiftedMaps.LiftedMap(a,I,J,U,V)
 lift(a::ConvolutionOperators.AbstractConvOp ,I,J,U,V) =
     ConvolutionOperators.LiftedConvOp(a, U, V, I, J)
@@ -278,14 +300,16 @@ function assemble(bf::BilForm, X::DirectProductSpace, Y::DirectProductSpace,
         z = if a isa BilForm
             assemble(a, x, y, archive; materialize, kwargs...)
         else
-            if haskey(archive, (a,x,y))
-                archive[(a,x,y)]
-            elseif issymmetric(a) && haskey(archive, (a,y,x))
-                transpose(archive[(a,y,x)])
-            else
-                # materialize(a, x, y; kwargs...)
-                archive[(a,x,y)] = materialize(a, x, y; kwargs...)
+            z = _archive_get!(archive, (a,x,y))
+            if z === _ARCHIVE_MISS && issymmetric(a)
+                zt = _archive_get!(archive, (a,y,x))
+                zt === _ARCHIVE_MISS || (z = transpose(zt))
             end
+            if z === _ARCHIVE_MISS
+                z = materialize(a, x, y; kwargs...)
+                _archive_set!(archive, (a,x,y), z)
+            end
+            z
             # get!(archive, (a,x,y)) do
             #     if issymmetric(a) && haskey(archive, (a,y,x))
             #         @show "hello"
@@ -303,7 +327,7 @@ function assemble(bf::BilForm, X::DirectProductSpace, Y::DirectProductSpace,
         T = promote_type(T, eltype(Smap))
         push!(lincombv, Smap)
     end
-    @show length(archive)
+    # @show length(archive)
 
     if spaceTimeBasis
         return sum(lincombv)
